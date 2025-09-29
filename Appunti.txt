@@ -1,0 +1,156 @@
+Es. google https://developers.google.com/optimization/routing/vrp?hl=it
+
+Es genetico
+https://www.ehu.eus/ccwintco/uploads/8/8b/HAIS2010_820.pdf?utm_source=chatgpt.com
+
+
+Scaletta implementazione GA per CVRP
+1. Preparazione
+
+Parsing input:
+
+Leggi i file .vrp (formato standard delle istanze).
+
+Estrai: numero clienti, coordinate, richieste di domanda q(i), capacità dei veicoli σ, e la matrice delle distanze d(i,j).
+
+Strutture dati:
+
+Solution: rappresenta una soluzione come lista di rotte, ciascuna rotta = lista di clienti.
+
+evaluate(solution): funzione che calcola il costo totale (somma distanze) e scarta soluzioni che violano capacità.
+
+2. Rappresentazione del cromosoma
+
+Codifica sequenziale: una permutazione di tutti i clienti, con 0 come separatore che indica ritorno al deposito.
+Esempio: [0, 5, 7, 0, 2, 3, 4, 0, 6, 1, 0]
+→ 3 rotte (Depot–5–7–Depot; Depot–2–3–4–Depot; Depot–6–1–Depot).
+
+Decodifica: costruisci rotte dalla sequenza, controllando che la capacità non sia superata.
+
+3. Generazione popolazione iniziale
+
+Genera N soluzioni iniziali (es. 30–50):
+
+Random: clienti in ordine casuale → split in rotte rispettando capacità.
+
+Greedy: nearest neighbor con vincolo di capacità.
+
+Mantieni diversità iniziale.
+
+4. Funzione fitness
+
+fitness(solution) = costo totale delle rotte.
+
+Se vuoi, aggiungi penalità per soluzioni infeasible (ma meglio generare solo soluzioni valide).
+
+5. Selezione
+
+Torneo (es. k=3): prendi 3 soluzioni a caso, scegli la migliore come genitore.
+
+Ripeti fino a ottenere due genitori.
+
+6. Crossover (personalizzato per VRP)
+
+Usa un Order Crossover (OX):
+
+Scegli un segmento dal primo genitore.
+
+Copia i clienti rimanenti dall’altro genitore nell’ordine in cui appaiono.
+
+Decodifica per garantire capacità.
+
+Esempio:
+Parent1: [1 2 3 4 5 6 7]
+Parent2: [3 7 5 1 6 2 4]
+→ Child: [3 4 5 6 2 7 1]
+
+7. Mutazione
+
+Applicata con probabilità p_mut (tip. 5–10%).
+
+Tipi:
+
+Swap: scambia due clienti.
+
+Relocate: rimuovi un cliente da una rotta e inseriscilo in un’altra posizione.
+
+2-opt: inverti l’ordine dei clienti in un sotto-percorso.
+
+8. Inserimento nella popolazione
+
+Elitismo: mantieni sempre la migliore soluzione trovata.
+
+Sostituisci i peggiori individui con i nuovi.
+
+Mantieni la popolazione a dimensione costante.
+
+9. Ricerca locale (solo se vuoi fare versione ibrida – HGA)
+
+Dopo crossover + mutazione, applica una local search al figlio:
+
+2-opt intra-route (ottimizza ogni singola rotta).
+
+Relocate (sposta un cliente tra rotte).
+
+Swap inter-route (scambia due clienti tra veicoli).
+
+10. Condizione di arresto
+
+Numero massimo di valutazioni fitness (nel progetto: FE = 3.5 × 10^5).
+
+Oppure stagnazione (es. 500 iterazioni senza miglioramento).
+
+11. Output dei risultati
+
+Per ogni istanza fai 5 run indipendenti.
+
+Raccogli:
+
+best (miglior costo tra le 5 run).
+
+mean (media dei best).
+
+std dev (deviazione standard).
+
+worst (peggiore best tra le run).
+
+numero medio di iterazioni per raggiungere il best.
+
+Salva grafici di convergenza (fitness vs. iterazioni).
+
+12. Relazione finale
+
+Descrivi:
+
+L’algoritmo GA (con pseudo-codice).
+
+Gli operatori scelti (crossover, mutazioni, local search se presente).
+
+Parametri scelti e motivazioni.
+
+Risultati con tabelle + grafici.
+
+Analisi critica (cosa ha funzionato e cosa no).
+
+
+
+INTERPRETAZIONE FILE VRP
+Il file .vrp che hai aperto si interpreta così:
+
+NAME e COMMENT descrivono il nome del file e qualche annotazione, ad esempio qui è una istanza A-n45-k7 con 45 nodi e 7 veicoli.
+
+TYPE : CVRP specifica che il problema è un Capacitated Vehicle Routing Problem.
+
+DIMENSION : 45 indica il numero totale di nodi (clienti + deposito).
+
+EDGE_WEIGHT_TYPE : EUC_2D indica che le distanze tra nodi sono calcolate come distanza euclidea 2D.
+
+CAPACITY : 100 è la capacità massima di ogni veicolo.
+
+NODE_COORD_SECTION elenca i nodi con coordinate 2D (esempio: nodo 1 è in posizione x=61, y=99).
+
+DEMAND_SECTION indica la domanda di ogni nodo (cliente), nodo 1 è deposito e ha domanda 0, nodo 2 ha domanda 14 ecc.
+
+DEPOT_SECTION indica il nodo che funge da deposito, in questo caso nodo 1.
+
+Il formato è tipico delle istanze TSPLib per CVRP ed è utilizzato per caricare i dati in un algoritmo di risoluzione. Le distanze tra i nodi saranno calcolate con formula euclidea, e si struttureranno i percorsi con veicoli di capacità 100 per servire tutti i clienti rispettando la domanda.
