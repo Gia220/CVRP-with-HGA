@@ -154,3 +154,19 @@ DEMAND_SECTION indica la domanda di ogni nodo (cliente), nodo 1 è deposito e ha
 DEPOT_SECTION indica il nodo che funge da deposito, in questo caso nodo 1.
 
 Il formato è tipico delle istanze TSPLib per CVRP ed è utilizzato per caricare i dati in un algoritmo di risoluzione. Le distanze tra i nodi saranno calcolate con formula euclidea, e si struttureranno i percorsi con veicoli di capacità 100 per servire tutti i clienti rispettando la domanda.
+
+
+
+COSA HO FATTO
+
+-Letto file
+-creato popolazione
+-fittness
+
+
+
+
+
+
+A-80-10
+crossover mutation local(2-opt)   2146.6
