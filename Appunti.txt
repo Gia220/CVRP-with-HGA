@@ -170,3 +170,9 @@ COSA HO FATTO
 
 A-80-10
 crossover mutation local(2-opt)   2146.6
+
+
+Best: 731.80
+Mean: 754.99
+Standard Deviation: 14.46
+Worst: 771.11
