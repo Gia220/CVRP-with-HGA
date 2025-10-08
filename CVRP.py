@@ -6,10 +6,13 @@ import random
 import numpy as np
 import copy
 import time
+from typing import List
 
-# ==============================================================================
-# 1. FUNZIONI DI CARICAMENTO DATI E UTILITY
-# ==============================================================================
+FE_COUNT = 0
+MATRICE_DISTANZE = None
+DEMANDS = None
+CAPACITY = None
+DEPOT = 0
 
 def load_file(file_path):
     """Carica l'istanza CVRP dal file .vrp."""
@@ -26,9 +29,26 @@ def load_file(file_path):
     
     # Estrazione del numero minimo di veicoli (Min no of trucks) dal commento se disponibile
     n_trk = 1
+    best_value = None
+    opt_value = None
+
     if 'comment' in instance and isinstance(instance['comment'], str):
-        match = re.search(r'Min no of trucks:\s*(\d+)', instance['comment'])
-        n_trk = int(match.group(1)) if match else 1
+
+        m_trk  = re.search(r'Min no of trucks:\s*(\d+)', instance['comment'])
+        # 2. Se non trovato, cerca il formato alternativo "No of trucks:"
+        if not m_trk:
+            m_trk = re.search(r'No of trucks:\s*(\d+)', instance['comment'])
+
+        m_best = re.search(r'Best value:\s*(\d+)', instance['comment'])
+        m_opt  = re.search(r'Optimal value:\s*(\d+)', instance['comment'])
+        
+        n_trk = int(m_trk.group(1)) if m_trk else 1
+        if m_best:
+            best_value = 0
+        if m_opt:
+            opt_value = int(m_opt.group(1))
+        if best_value is None:
+            best_value = opt_value
 
     # Conversione in tipi Python standard per coerenza
     coords = [tuple(map(float, c)) for c in coords.tolist()] if hasattr(coords, 'tolist') else coords
@@ -40,7 +60,7 @@ def load_file(file_path):
     else:
         depot = int(depot)
 
-    return coords, demands, capacity, depot, n_trk
+    return coords, demands, capacity, depot, n_trk, best_value
 
 def calcola_matrice_distanze(coords):
     """Restituisce la matrice delle distanze euclidee tra tutti i punti."""
@@ -53,74 +73,211 @@ def calcola_matrice_distanze(coords):
             matrice[i][j] = math.hypot(xi - xj, yi - yj)
     return matrice
 
-# ==============================================================================
-# 2. FUNZIONI DI BASE GA (Fitness, Inizializzazione)
-# ==============================================================================
+def fitness(rotte, matrice_distanze, depot=0, check_fe=True):
+    """Calcola la lunghezza totale del percorso, con opzione per non contare FE."""
 
-# Definiamo il contatore globale delle FE per la gestione nel ciclo principale
-FE_COUNT = 0
-MATRICE_DISTANZE = None
-DEMANDS = None
-CAPACITY = None
-DEPOT = 0
-
-def fitness(rotte, matrice_distanze, depot=0):
-    """Calcola la lunghezza totale del percorso (fitness da minimizzare)."""
     global FE_COUNT
-    FE_COUNT += 1
+    if check_fe:
+        FE_COUNT += 1
     
     totale = 0.0
     for rotta in rotte:
-        if not rotta:
-            continue
-        # Il percorso è: Depot -> Cliente1 -> ... -> ClienteN -> Depot
+        if not rotta: continue
         percorso = [depot] + rotta + [depot]
         for i in range(len(percorso) - 1):
             totale += matrice_distanze[percorso[i]][percorso[i+1]]
     return totale
 
-def crea_individuo_random(demands, n_trk, capacity, max_retry=100):
-    """Crea una soluzione iniziale feasible (rispetta la capacità)."""
-    clienti = list(range(1, len(demands)))
-    for _ in range(max_retry):
-        random.shuffle(clienti)
+def clarke_wright_savings(demands, capacity, matrice_distanze, n_trk, depot=0):
+    """
+    Implementa l'euristica Clarke and Wright Savings (CWS) per generare una soluzione.
+    """
+    n_clienti = len(demands) - 1
+    clienti = list(range(1, n_clienti + 1))
+    
+    # 1. Calcolo dei Risparmi (Savings)
+    # Saving S_ij = Dist(0, i) + Dist(0, j) - Dist(i, j)
+    savings = []
+    for i in clienti:
+        for j in clienti:
+            if i < j: # Calcola solo S_ij per i < j
+                s_ij = matrice_distanze[depot][i] + matrice_distanze[depot][j] - matrice_distanze[i][j]                 #deposito rotta deposito
+                # Memorizziamo: (risparmio, i, j)
+                savings.append((s_ij, i, j))
+                
+    # Ordina i risparmi in modo decrescente
+    savings.sort(key=lambda x: x[0], reverse=True)
+    
+    # 2. Inizializzazione: Ogni cliente ha una rotta propria
+    # routes_map: Mappa Cliente -> Indice_Rotta
+    routes = [[c] for c in clienti]
+    routes_map = {}
+    for i, route in enumerate(routes):
+        # Inizialmente, route è una lista con un solo elemento (il cliente)
+        client_node = route[0] 
+        routes_map[client_node] = i
         
-        rotte = [[] for _ in range(n_trk)]
-        carichi = [0] * n_trk
-        idx_trk = 0
-        inseriti = set()
+    current_loads = [demands[c] for c in clienti]
+
+    
+    # 3. Processo di Unione (Merging)
+    for saving, i, j in savings:
+        # Prende gli indici attuali delle rotte in cui si trovano i e j
+        route_i_idx = routes_map[i]
+        route_j_idx = routes_map[j]
+        
+        # Le rotte sono già state unite o stiamo unendo la stessa rotta
+        if route_i_idx == route_j_idx or routes[route_i_idx] == [] or routes[route_j_idx] == []:
+            continue
+            
+        route_i = routes[route_i_idx]
+        route_j = routes[route_j_idx]
+        
+        # Verifica Feasibility: Capacità
+        new_load = current_loads[route_i_idx] + current_loads[route_j_idx]
+        if new_load > capacity:
+            continue
+            
+        # Verifica Feasibility: Posizione (i e j devono essere terminali)
+        # Caso 1: Unione R_i + R_j (i è il finale di R_i, j è l'inizio di R_j)
+        can_merge_ij = (route_i[-1] == i and route_j[0] == j)
+        
+        # Caso 2: Unione R_j + R_i (j è il finale di R_j, i è l'inizio di R_i)
+        can_merge_ji = (route_j[-1] == j and route_i[0] == i)
+
+        if can_merge_ij:
+            # Unione R_i + R_j
+            target_idx = route_i_idx # La rotta i assorbe
+            removed_idx = route_j_idx # La rotta j viene rimossa
+            new_route = route_i + route_j
+            absorbed_clients = route_j # I clienti da riassegnare
+
+        elif can_merge_ji:
+            # Unione R_j + R_i
+            # Per mantenere l'indice più basso come "master" (route_i_idx),
+            # è necessario scambiare i ruoli se il target è route_j_idx
+            # Per semplicità, manteniamo route_j_idx come target solo per questa operazione.
+            target_idx = route_j_idx # La rotta j assorbe
+            removed_idx = route_i_idx # La rotta i viene rimossa
+            new_route = route_j + route_i
+            absorbed_clients = route_i # I clienti da riassegnare
+            
+        else:
+            continue # Impossibile unire in modo feasible CWS
+            
+        # --- Esegue l'unione e l'aggiornamento dei puntatori ---
+        
+        # 1. Aggiorna la rotta vincente (target) e azzera la rotta perdente (removed)
+        routes[target_idx] = new_route
+        routes[removed_idx] = []
+        
+        # 2. Aggiorna i carichi
+        current_loads[target_idx] = new_load
+        current_loads[removed_idx] = 0
+        
+        # 3. Aggiorna la mappa dei clienti (cruciale)
+        # Tutti i clienti nella rotta assorbita (absorbed_clients) devono puntare al target_idx
+        for c in absorbed_clients:
+            routes_map[c] = target_idx
+            
+    # Rimuovi le rotte vuote
+    final_routes = [r for r in routes if r]
+    
+    return final_routes
+
+def crea_individuo_random(demands, n_trk, capacity, max_retry=5000):
+    """
+    Genera una soluzione iniziale “feasible” con esattamente n_trk rotte, 
+    assegnando tutti i clienti ai veicoli senza violare la capacità, usando una strategia best-fit e riprovando fino a max_retry volte
+    """
+    clienti = list(range(1, len(demands)))              #lista di inidici di clienti
+    
+    for _ in range(max_retry):
+        random.shuffle(clienti)                         #mescola i clienti
+        
+        rotte = [[] for _ in range(n_trk)]              #n_trk liste vuote (che conterranno le rotte dei trk)
+        carichi = [0] * n_trk                           #liste conenente il carico dei trk
+        all_allocated = True                                
         
         for cliente in clienti:
             domanda = demands[cliente]
+            target_idx = -1
             
-            # Cerca il primo veicolo disponibile (ciclo circolare)
-            start_idx = idx_trk
-            while True:
-                if carichi[idx_trk] + domanda <= capacity:
-                    rotte[idx_trk].append(cliente)
-                    carichi[idx_trk] += domanda
-                    inseriti.add(cliente)
-                    idx_trk = (idx_trk + 1) % n_trk
-                    break
-                
-                idx_trk = (idx_trk + 1) % n_trk
-                if idx_trk == start_idx:
-                    # Non c'è spazio in nessun veicolo, soluzione non valida
-                    break
+            # Strategia 1: Cerca il veicolo Best-Fit (quello con meno spazio residuo)
+            min_residual = capacity + 1
             
-            if cliente not in inseriti:
-                break # Passa al prossimo tentativo (shuffle)
+            # Vogliamo trovare l'indice del camion (idx) che:
+            # 1. Ha spazio sufficiente (carichi[idx] + domanda <= capacity)
+            # 2. Ha lo spazio residuo (capacity - (carichi[idx] + domanda)) minimo
+            
+            for idx in range(n_trk):
+                new_load = carichi[idx] + domanda
+                if new_load <= capacity:
+                    residual = capacity - new_load
+                    
+                    if residual < min_residual:
+                        min_residual = residual
+                        target_idx = idx                    #indice del trk con pii spazio residuo
+            
+            # Assegnazione
+            if target_idx != -1:
+                rotte[target_idx].append(cliente)           
+                carichi[target_idx] += domanda
+            else:
+                # Fallimento: Il cliente non può essere allocato in N_TRK.
+                all_allocated = False
+                break 
         
-        if len(inseriti) == len(clienti):
+        if all_allocated:
+            # Trovata una soluzione completa e Feasible in n_trk veicoli
             return rotte
             
-    # In caso di fallimento nella creazione di una soluzione valida
-    # Si può optare per restituire una soluzione non valida con penalità,
-    # ma per il CVRP è meglio assicurare la feasibility iniziale.
-    return None 
+    print(f"ATTENZIONE: Fallita la generazione random Feasible in {n_trk} veicoli dopo {max_retry} tentativi.")
+    return None
+
+def crea_popolazione_ibrida(demands, n_trk, capacity, size, split_ratio=0.5):
+    """
+    Crea la popolazione ibrida: 50% euristica CWS, 50% random.
+    """
+    pop = []
+    cws_size = int(size * split_ratio)
+    
+    # Dati globali per le euristiche (devono essere disponibili)
+    global MATRICE_DISTANZE, DEPOT 
+
+    # --- 1. Generazione CWS (Euristica) ---
+    print(f"Generazione di {cws_size} individui CWS...")
+    
+    # L'euristica CWS genera una singola soluzione di base di alta qualità.
+    # Per ottenere *cws_size* soluzioni, possiamo applicare una leggera mutazione
+    # alla soluzione di base o generare la soluzione base e N-1 mutazioni.
+    
+    base_cws_solution = clarke_wright_savings(demands, capacity, MATRICE_DISTANZE, n_trk, DEPOT)
+    if base_cws_solution:
+        base_cws_solution = normalize_routes_count(base_cws_solution, n_trk)                    #normalizzo
+        base_cws_solution = repair_capacity(base_cws_solution, demands, capacity,MATRICE_DISTANZE,)               #riparo la capacità
+        pop.append(base_cws_solution)
+        for _ in range(cws_size - 1):
+            mutated_cws = mutate(base_cws_solution, demands, capacity, prob_mutation=0.3)
+            mutated_cws = repair_capacity(mutated_cws, demands, capacity,MATRICE_DISTANZE)
+            pop.append(mutated_cws)
+    else:
+        # Se CWS fallisce, genera random (caso estremo)
+        cws_size = 0
+    
+    # --- 2. Generazione Random ---
+    random_size = size - len(pop)
+    print(f"Generazione di {random_size} individui Random...")
+    
+    while len(pop) < size:
+        ind = crea_individuo_random(demands, n_trk, capacity)
+        if ind is not None:
+            pop.append(ind)
+            
+    print(f"Popolazione ibrida creata: {len(pop)} individui ({len(pop) - random_size} CWS, {random_size} Random).")
+    return pop
 
 def crea_popolazione_random(demands, n_trk, capacity, size):
-    """Crea la popolazione iniziale composta da soluzioni random feasible."""
     pop = []
     while len(pop) < size:
         ind = crea_individuo_random(demands, n_trk, capacity)
@@ -128,66 +285,224 @@ def crea_popolazione_random(demands, n_trk, capacity, size):
             pop.append(ind)
     return pop
 
-# ==============================================================================
-# 3. OPERATORI GENETICI (Crossover, Mutazione)
-# ==============================================================================
+def normalize_routes_count(routes, n_trk):
 
+    routes = [r for r in routes if r]           #crea una nuova lista contenente solo gli elementi non vuoti di routes
+
+    if len(routes) > n_trk:                     #se sto usando piu trk
+
+        base = routes[:n_trk]
+        for extra in routes[n_trk:]:
+            for c in extra:
+                # inserisci nella rotta con carico minimo
+                idx = min(range(n_trk), key=lambda i: sum(DEMANDS[x] for x in base[i]))
+                base[idx].append(c)
+        routes = base
+    return routes
+def tour_delta_insert_cost(route, pos, c, D, depot):
+    prev = depot if pos == 0 else route[pos - 1]
+    nxt = depot if pos == len(route) else route[pos]
+    return D[prev][c] + D[c][nxt] - D[prev][nxt]
+
+def repair_capacity(sol: List[List[int]], demands, capacity, D, depot=0,
+                           heavy_tries=2, max_pass=4):
+    """
+    Ripara overflow di capacità con strategia ibrida:
+    - Pre-check heavy-first: 1–2 mosse pesanti se esiste residuo sufficiente e buon delta.
+    - Poi light-first: relocate clienti leggeri con inserimento a delta minimo.
+    - Swap 1–1 salvagente quando un cliente non entra in nessuna rotta.
+    - max_pass limita giri per evitare loop lunghi.
+    Nota: mantiene n_trk fisso; restituisce comunque la soluzione anche se rare infeasibilità restano.
+    """
+    n_trk = len(sol)
+    loads = [sum(demands[c] for c in r) for r in sol]
+
+    for _ in range(max_pass):
+        improved_global = False
+        # Indici rotte overflow ordinati per eccesso desc
+        over_idxs = [i for i in range(n_trk) if loads[i] > capacity]
+        over_idxs.sort(key=lambda i: loads[i] - capacity, reverse=True)
+        if not over_idxs:
+            return sol  # già feasible
+
+        for oi in over_idxs:
+            excess = loads[oi] - capacity
+            if excess <= 0:
+                continue
+
+            R = sol[oi]
+            if not R:
+                continue
+
+            # 0) Pre-check heavy-first: se E grande e c'è residuo capiente
+            if heavy_tries > 0:
+                # cliente pesante candidato
+                L_heavy = sorted(R, key=lambda c: demands[c], reverse=True)
+                # rotte target ordinate per residuo desc
+                targets = sorted(
+                    [tj for tj in range(n_trk) if tj != oi],
+                    key=lambda j: (capacity - loads[j]),
+                    reverse=True
+                )
+                tries = 0
+                for c in L_heavy:
+                    if tries >= heavy_tries or loads[oi] <= capacity:
+                        break
+                    dc = demands[c]
+                    # serve almeno una rotta con residuo >= dc
+                    feasible_targets = [j for j in targets if loads[j] + dc <= capacity]
+                    if not feasible_targets:
+                        continue
+                    # scegli target + posizione con delta minimo
+                    best_t, best_pos, best_delta = None, None, math.inf
+                    for j in feasible_targets:
+                        route = sol[j]
+                        for pos in range(len(route) + 1):
+                            delta = tour_delta_insert_cost(route, pos, c, D, depot)
+                            if delta < best_delta:
+                                best_delta = delta
+                                best_t, best_pos = j, pos
+                    if best_t is not None:
+                        # applica mossa pesante
+                        R.remove(c)
+                        sol[best_t].insert(best_pos, c)
+                        loads[oi] -= dc
+                        loads[best_t] += dc
+                        excess -= dc
+                        tries += 1
+                        improved_global = True
+
+            if loads[oi] <= capacity:
+                continue  # questa rotta è stata riparata dalle mosse pesanti
+
+            # 1) Light-first: prova clienti leggeri in ordine crescente
+            L_light = sorted(list(R), key=lambda c: demands[c])  # copia ordinata
+            for c in L_light:
+                if loads[oi] <= capacity:
+                    break
+                dc = demands[c]
+                # target ordinate per residuo desc
+                targets = sorted(
+                    [tj for tj in range(n_trk) if tj != oi and loads[tj] + dc <= capacity],
+                    key=lambda j: (capacity - loads[j]),
+                    reverse=True
+                )
+                best_t, best_pos, best_delta = None, None, math.inf
+                for j in targets:
+                    route = sol[j]
+                    for pos in range(len(route) + 1):
+                        delta = tour_delta_insert_cost(route, pos, c, D, depot)
+                        if delta < best_delta:
+                            best_delta = delta
+                            best_t, best_pos = j, pos
+                if best_t is not None:
+                    # esegui relocate leggero
+                    R.remove(c)
+                    sol[best_t].insert(best_pos, c)
+                    loads[oi] -= dc
+                    loads[best_t] += dc
+                    improved_global = True
+
+            if loads[oi] <= capacity:
+                continue
+
+            # 2) Swap 1–1 salvagente se ancora overflow
+            swapped = False
+            # clienti di R dalla domanda crescente per provare a liberare col minimo scambio utile
+            for idx_c, c in enumerate(list(R)):
+                if loads[oi] <= capacity:
+                    break
+                dc = demands[c]
+                for tj in range(n_trk):
+                    if tj == oi or not sol[tj]:
+                        continue
+                    for idx_d, d in enumerate(sol[tj]):
+                        dd = demands[d]
+                        new_load_oi = loads[oi] - dc + dd
+                        new_load_tj = loads[tj] - dd + dc
+                        if new_load_oi <= capacity and new_load_tj <= capacity:
+                            # opzionale: calcolo delta costo locale per valutare migliore scambio
+                            # qui, per semplicità, accettiamo il primo scambio feasible
+                            R[idx_c], sol[tj][idx_d] = d, c
+                            loads[oi] = new_load_oi
+                            loads[tj] = new_load_tj
+                            improved_global = True
+                            swapped = True
+                            break
+                    if swapped:
+                        break
+
+        if not improved_global:
+            break  # nessuna mossa applicata in questo passaggio
+
+    return sol  # potrebbe ancora avere overflow in casi rari; valutare fallback Split se serve
 def crossover_route_based(parent1, parent2, capacity, demands):
-    """Crossover Route-Based: mantiene rotte di P1, completa con clienti di P2."""
+    """
+    Crossover Route-Based che garantisce la completezza (tutti i clienti sono assegnati).
+    """
+    
     n_trk = len(parent1)
     
-    # 1. Scegli un sottoinsieme di rotte da parent1
+    # 1. Selezione delle rotte da P1
     chosen_routes_indices = set(random.sample(range(n_trk), k=max(1, n_trk // 2)))
     child = [list(parent1[i]) if i in chosen_routes_indices else [] for i in range(n_trk)]
 
     loads = [sum(demands[c] for c in r) for r in child]
     assigned = set(c for r in child for c in r)
 
-    # 2. Raccogli i clienti mancanti (non assegnati) mantenendo l'ordine di P2
+    # 2. Raccogli i clienti mancanti (mantentendo l'ordine di P2)
     missing_clients_ordered = []
-    for r_idx in range(n_trk):
-        for c in parent2[r_idx]:
+    for r in parent2:
+        for c in r:
             if c not in assigned:
                 missing_clients_ordered.append(c)
 
-    # 3. Inserisci i clienti mancanti (mantentendo l'ordine)
+    # 3. Inserimento forzato dei clienti mancanti
+    
+    # Ordine in base al carico per favorire le rotte meno cariche
+    sorted_indices = sorted(range(n_trk), key=lambda i: loads[i]) 
+    
     for c in missing_clients_ordered:
         demanda = demands[c]
-        inserted = False
+        target_idx = -1
         
-        # Prova ad inserire il cliente nella prima rotta che ha spazio
-        # Ordina per carico per favorire le rotte meno cariche
-        for r_idx in sorted(range(n_trk), key=lambda i: loads[i]):
+        # Cerca un'inserzione feasible (non viola la capacità)
+        for r_idx in sorted_indices:
             if loads[r_idx] + demanda <= capacity:
-                child[r_idx].append(c)
-                loads[r_idx] += demanda
-                assigned.add(c)
-                inserted = True
+                target_idx = r_idx
                 break
         
-        # Se non è stato possibile inserire un cliente (non dovrebbe succedere 
-        # se l'istanza è risolvibile con n_trk), si potrebbe generare una 
-        # soluzione non feasible (che sarà penalizzata, ma in questo caso 
-        # ignoriamo il caso estremo).
+        # Se non trovata una rotta feasible, usa la rotta meno carica
+        if target_idx == -1:
+            # FORZA L'ASSEGNAZIONE: Questo rende la soluzione completa 
+            # (rispettando l'assert), anche se infeasible per capacità.
+            target_idx = sorted_indices[0] 
+            
+        # Esegue l'inserimento
+        child[target_idx].append(c)
+        loads[target_idx] += demanda
         
     return child
 
 def mutate(individuo, demands, capacity, prob_mutation=0.2, prob_inter_route=0.5):
     """Mutazione che alterna Inter-Route Swap e Intra-Route Reverse."""
     ind = copy.deepcopy(individuo)
-    if random.random() > prob_mutation:
+
+    if random.random() > prob_mutation:         #modifico con probabilità prob_mutation
         return ind 
 
-    trk_idx = [i for i, r in enumerate(ind) if r]
+    trk_idx = [i for i, r in enumerate(ind) if r]           #rotte non vuote
     if len(trk_idx) < 1:
         return ind
 
-    if random.random() < prob_inter_route and len(trk_idx) >= 2:
+    if random.random() < prob_inter_route and len(trk_idx) >= 2:            #se ci sono almeno 2 rotte non vuote e con probabilità prob_inter_route
         # MUTAZIONE INTER-ROUTE (Swap)
-        camion1, camion2 = random.sample(trk_idx, 2)
-        c1 = random.choice(ind[camion1])
-        c2 = random.choice(ind[camion2])
+        camion1, camion2 = random.sample(trk_idx, 2)                        #2 percorsi rand
+        c1 = random.choice(ind[camion1])                                    #una tappa del camion 1
+        c2 = random.choice(ind[camion2])                                    #una tappa del camion 2
         
+
+        #controllo se rispetta la capienza max
         carico1 = sum(demands[c] for c in ind[camion1])
         carico2 = sum(demands[c] for c in ind[camion2])
         new_carico1 = carico1 - demands[c1] + demands[c2]
@@ -202,14 +517,44 @@ def mutate(individuo, demands, capacity, prob_mutation=0.2, prob_inter_route=0.5
         camion = random.choice(trk_idx)
         rotta = ind[camion]
         if len(rotta) >= 2:
+
+            #inverte un pezzo della rotta
             i, j = sorted(random.sample(range(len(rotta)), 2))
             ind[camion] = rotta[:i] + rotta[i:j+1][::-1] + rotta[j+1:]
             
     return ind
 
-# ==============================================================================
-# 4. RICERCA LOCALE (Local Search - HGA)
-# ==============================================================================
+def local_search_solution(solution, demands, capacity, matrice_distanze, depot):
+    """Applica in sequenza 2-opt (Intra) e Relocate/Exchange (Inter) finché c'è miglioramento."""
+    current_solution = copy.deepcopy(solution)
+    
+
+    improved = True
+    while improved:
+        improved = False
+
+        # 1. Intra-Route Optimization (2-opt)
+        temp_solution = [two_opt_intra(rotta, matrice_distanze, depot) 
+                         if len(rotta) >= 3 else rotta for rotta in current_solution]
+        
+        if fitness(temp_solution, matrice_distanze, depot, check_fe=False) < fitness(current_solution, matrice_distanze, depot, check_fe=False):
+            current_solution = temp_solution
+            improved = True
+             
+        # 2. Inter-Route Relocate
+        temp_solution, is_relocated = inter_route_relocate(current_solution, demands, capacity, matrice_distanze, depot)
+        if is_relocated:
+             current_solution = temp_solution
+             improved = True
+
+        # 3. Inter-Route Exchange
+        temp_solution, is_exchanged = inter_route_exchange(current_solution, demands, capacity, matrice_distanze, depot)
+        if is_exchanged:
+             current_solution = temp_solution
+             improved = True
+
+    return current_solution
+
 
 def two_opt_intra(route, matrice_distanze, depot):
     """Ricerca Locale 2-opt per minimizzare la distanza all'interno di una singola rotta."""
@@ -251,6 +596,7 @@ def two_opt_intra(route, matrice_distanze, depot):
 
 def inter_route_relocate(solution, demands, capacity, matrice_distanze, depot):
     """Operatore Inter-Route: sposta un cliente da una rotta all'altra."""
+
     best_solution = copy.deepcopy(solution)
     best_fitness = fitness(best_solution, matrice_distanze, depot)
 
@@ -345,367 +691,21 @@ def inter_route_exchange(solution, demands, capacity, matrice_distanze, depot):
     return best_solution, improved
 
 
-def local_search_solution(solution, demands, capacity, matrice_distanze, depot):
-    """Applica in sequenza 2-opt (Intra) e Relocate/Exchange (Inter) finché c'è miglioramento."""
-    current_solution = copy.deepcopy(solution)
-    
-    # Non contiamo le FE interne alla Local Search per non falsare il conteggio del GA.
-    # Assumiamo che il costo di Local Search sia incluso nel conteggio FE del figlio.
-
-    improved = True
-    while improved:
-        improved = False
-
-        # 1. Intra-Route Optimization (2-opt)
-        temp_solution = [two_opt_intra(rotta, matrice_distanze, depot) 
-                         if len(rotta) >= 3 else rotta for rotta in current_solution]
-        
-        if fitness(temp_solution, matrice_distanze, depot, check_fe=False) < fitness(current_solution, matrice_distanze, depot, check_fe=False):
-             current_solution = temp_solution
-             improved = True
-             
-        # 2. Inter-Route Relocate
-        temp_solution, is_relocated = inter_route_relocate(current_solution, demands, capacity, matrice_distanze, depot)
-        if is_relocated:
-             current_solution = temp_solution
-             improved = True
-
-        # 3. Inter-Route Exchange
-        temp_solution, is_exchanged = inter_route_exchange(current_solution, demands, capacity, matrice_distanze, depot)
-        if is_exchanged:
-             current_solution = temp_solution
-             improved = True
-
-    return current_solution
-
-# Sovrascrivi temporaneamente la fitness per la Local Search per non contare le FE interne
-def fitness(rotte, matrice_distanze, depot=0, check_fe=True):
-    """Calcola la lunghezza totale del percorso, con opzione per non contare FE."""
-    global FE_COUNT
-    if check_fe:
-        FE_COUNT += 1
-    
-    totale = 0.0
-    for rotta in rotte:
-        if not rotta: continue
-        percorso = [depot] + rotta + [depot]
-        for i in range(len(percorso) - 1):
-            totale += matrice_distanze[percorso[i]][percorso[i+1]]
-    return totale
-
-# ==============================================================================
-# 5. ESECUZIONE HGA
-# ==============================================================================
-
-def run_hga_single(file_path, pop_size=100, max_fe=350000):
-    """Funzione principale per eseguire una singola run dell'HGA."""
-    global FE_COUNT, MATRICE_DISTANZE, DEMANDS, CAPACITY, DEPOT
-    FE_COUNT = 0 # Resetta il contatore per ogni run
-
-    # 1. Caricamento Dati
-    coords, demands, capacity, depot, n_trk = load_file(file_path)
-    if coords is None: return None, None, None
-    
-    MATRICE_DISTANZE = calcola_matrice_distanze(coords)
-    DEMANDS = demands
-    CAPACITY = capacity
-    DEPOT = depot
-
-    # 2. Creazione Popolazione Iniziale
-    popolazione = crea_popolazione_random(demands, n_trk, capacity, pop_size)
-    if not popolazione:
-        print("Errore: Impossibile creare popolazione iniziale valida.")
-        return None, None, None
-
-    # 3. Inizializzazione Log (Prima valutazione)
-    fitness_pop = [fitness(ind, MATRICE_DISTANZE, DEPOT) for ind in popolazione]
-    
-    best_overall_fitness = min(fitness_pop)
-    best_fe_found = FE_COUNT
-    convergence_history = []
-
-    print(f"--- Run HGA Iniziata ({max_fe} FE) ---")
-    
-    # 4. Ciclo Genetico (Criterio di Arresto: FE)
-    while FE_COUNT < max_fe:
-        
-        # Registra il miglior fitness corrente
-        current_min_fit = min(fitness_pop)
-        convergence_history.append((FE_COUNT, current_min_fit))
-
-        if current_min_fit < best_overall_fitness:
-            best_overall_fitness = current_min_fit
-            best_fe_found = FE_COUNT
-
-        # Selezione dei 2 migliori (Elitismo)
-        sorted_indices = sorted(range(len(fitness_pop)), key=lambda i: fitness_pop[i])
-        genitore1 = popolazione[sorted_indices[0]]
-        genitore2 = popolazione[sorted_indices[1]]
-
-        # Crossover
-        child = crossover_route_based(genitore1, genitore2, CAPACITY, DEMANDS)
-        
-        # Mutazione
-        child = mutate(child, DEMANDS, CAPACITY, prob_mutation=0.2)
-        
-        # RICERCA LOCALE (Passaggio Hibrido Cruciale)
-        child = local_search_solution(child, DEMANDS, CAPACITY, MATRICE_DISTANZE, DEPOT)
-        
-        # Valutazione del Figlio (Aggiunge 1 a FE_COUNT)
-        child_fitness = fitness(child, MATRICE_DISTANZE, DEPOT)
-        
-        # Sostituzione (Sostituisci il peggiore se il figlio è migliore)
-        if child_fitness < fitness_pop[sorted_indices[-1]]:
-            popolazione[sorted_indices[-1]] = child
-            fitness_pop[sorted_indices[-1]] = child_fitness
-        
-        # Stampa di avanzamento (opzionale)
-        if FE_COUNT % (pop_size * 50) < pop_size:
-            print(f"FE: {FE_COUNT}/{max_fe} | Best Fitness: {best_overall_fitness:.2f}")
-
-    print(f"--- Run Terminata a {FE_COUNT} FE. Miglior Fitness Trovato: {best_overall_fitness:.2f} ---")
-    
-    return best_overall_fitness, best_fe_found, convergence_history
-
-# ==============================================================================
-# 6. ESECUZIONE DEL PROGETTO (5 Runs)
-# ==============================================================================
-
-
-import matplotlib.pyplot as plt
-
-def assert_soluzione_valida(solution, n_nodes, depot=0):
+def assert_soluzione_valida(solution, demands, capacity, n_nodes, depot=0):
     clienti = set(range(n_nodes)) - {depot}
     assegnati = [c for r in solution for c in r]
     assert all(1 <= c < n_nodes for c in assegnati), "Indice cliente fuori range"
     assert depot not in assegnati, "Il deposito non deve comparire nelle rotte"
     assert len(assegnati) == len(set(assegnati)), "Clienti duplicati in rotte"
     assert set(assegnati) == clienti, "Alcuni clienti non assegnati o mancanti"
+    assert all(sum(demands[c] for c in r) <= capacity for r in solution), "Capacità violata"
 
-
-def plot_solution(coords, solution, demands=None, capacity=None, depot=0, matrice_distanze=None, title="Soluzione CVRP"):
-    """
-    coords: lista di tuple (x, y) per indice nodo (0 = depot per default).
-    solution: lista di rotte, es. [[5,7,2],[1,3],...].
-    demands: lista delle domande per nodo (stesso indexing di coords).
-    capacity: capacità veicolo (opzionale, solo per annotazioni).
-    depot: indice del deposito.
-    matrice_distanze: matrice distanze per calcolare lunghezze di rotta (opzionale).
-    """
-    # Colori differenziati per rotta
-    color_cycle = plt.cm.get_cmap('tab20', max(1, len(solution)))
-
-    # Scatter di tutti i clienti e del deposito
-    xs = [x for x, y in coords]
-    ys = [y for x, y in coords]
-
-    plt.figure(figsize=(8, 7))
-    # Clienti (tutti tranne depot)
-    plt.scatter([xs[i] for i in range(len(coords)) if i != depot],
-                [ys[i] for i in range(len(coords)) if i != depot],
-                c="gray", s=30, label="Clienti", zorder=2)
-    # Deposito
-    plt.scatter(xs[depot], ys[depot], c="red", s=120, marker="*", label="Depot", zorder=3)
-
-    # Disegno delle rotte
-    for r_idx, route in enumerate(solution):
-        if not route:
-            continue
-        c = color_cycle(r_idx)
-
-        # Sequenza completa con depot at start/end
-        full_path = [depot] + route + [depot]
-
-        # Linee tra i punti della rotta
-        path_x = [xs[i] for i in full_path]
-        path_y = [ys[i] for i in full_path]
-        plt.plot(path_x, path_y, color=c, linewidth=2, alpha=0.9, label=f"Rotta {r_idx+1}", zorder=1)
-
-        # Evidenzia i clienti della rotta con colore coerente
-        plt.scatter([xs[i] for i in route], [ys[i] for i in route], color=c, s=40, edgecolor='black', zorder=4)
-
-        # Annotazioni opzionali: carico e costo rotta
-        if demands is not None:
-            load = sum(demands[i] for i in route)
-        else:
-            load = None
-
-        if matrice_distanze is not None:
-            dist = sum(matrice_distanze[full_path[i]][full_path[i+1]] for i in range(len(full_path)-1))
-        else:
-            dist = None
-
-        # Posizione label: punto medio approssimato della rotta
-        mid_idx = len(full_path)//2
-        label_x = xs[full_path[mid_idx]]
-        label_y = ys[full_path[mid_idx]]
-
-        label_parts = [f"R{r_idx+1}"]
-        if load is not None:
-            if capacity is not None:
-                label_parts.append(f"Load {load}/{capacity}")
-            else:
-                label_parts.append(f"Load {load}")
-        if dist is not None:
-            label_parts.append(f"Cost {dist:.1f}")
-        plt.text(label_x, label_y, "\n".join(label_parts), fontsize=8, color=c, ha="center", va="center",
-                 bbox=dict(facecolor="white", edgecolor=c, boxstyle="round,pad=0.2", alpha=0.8), zorder=5)
-
-    plt.title(title)
-    plt.xlabel("X")
-    plt.ylabel("Y")
-    plt.legend(loc="best", fontsize=8)
-    plt.grid(True, linestyle="--", alpha=0.3)
-    plt.tight_layout()
-    plt.show()
-
-def clarke_wright_savings(demands, capacity, matrice_distanze, n_trk, depot=0):
-    """
-    Implementa l'euristica Clarke and Wright Savings (CWS) per generare una soluzione.
-    """
-    n_clienti = len(demands) - 1
-    clienti = list(range(1, n_clienti + 1))
-    
-    # 1. Calcolo dei Risparmi (Savings)
-    # Saving S_ij = Dist(0, i) + Dist(0, j) - Dist(i, j)
-    savings = []
-    for i in clienti:
-        for j in clienti:
-            if i < j: # Calcola solo S_ij per i < j
-                s_ij = matrice_distanze[depot][i] + matrice_distanze[depot][j] - matrice_distanze[i][j]
-                # Memorizziamo: (risparmio, i, j)
-                savings.append((s_ij, i, j))
-                
-    # Ordina i risparmi in modo decrescente
-    savings.sort(key=lambda x: x[0], reverse=True)
-    
-    # 2. Inizializzazione: Ogni cliente ha una rotta propria
-    # routes_map: Mappa Cliente -> Indice_Rotta
-    routes = [[c] for c in clienti]
-    routes_map = {}
-    for i, route in enumerate(routes):
-        # Inizialmente, route è una lista con un solo elemento (il cliente)
-        client_node = route[0] 
-        routes_map[client_node] = i
-        
-    current_loads = [demands[c] for c in clienti]
-
-    
-    # 3. Processo di Unione (Merging)
-    for saving, i, j in savings:
-        route_i_idx = routes_map[i]
-        route_j_idx = routes_map[j]
-        
-        # Le rotte sono già unite o stiamo unendo una rotta con se stessa
-        if route_i_idx == route_j_idx:
-            continue
-            
-        route_i = routes[route_i_idx]
-        route_j = routes[route_j_idx]
-        
-        # Verifica Feasibility: Capacità
-        new_load = current_loads[route_i_idx] + current_loads[route_j_idx]
-        if new_load > capacity:
-            continue
-            
-        # Verifica Feasibility: Posizione
-        # CWS permette l'unione solo se i due nodi i e j sono terminali delle rispettive rotte.
-        
-        # Condizione 1: i deve essere il punto finale della sua rotta E j il punto iniziale
-        can_merge_ij = (route_i[-1] == i and route_j[0] == j)
-        # Condizione 2: j deve essere il punto finale della sua rotta E i il punto iniziale
-        can_merge_ji = (route_j[-1] == j and route_i[0] == i)
-
-        if can_merge_ij:
-            # Unione: Route_i + Route_j
-            new_route = route_i + route_j
-            
-        elif can_merge_ji:
-            # Unione: Route_j + Route_i
-            new_route = route_j + route_i
-            
-        else:
-            continue # Impossibile unire in modo feasible CWS
-            
-        # Esegue l'unione
-        
-        # Aggiorna la mappa dei clienti
-        for c in new_route:
-            routes_map[c] = route_i_idx
-            
-        # Aggiorna la lista delle rotte
-        routes[route_i_idx] = new_route
-        routes[route_j_idx] = [] # Marca la rotta j come vuota/unita
-        
-        # Aggiorna il carico
-        current_loads[route_i_idx] = new_load
-        current_loads[route_j_idx] = 0 # Carico azzerato
-            
-    # Rimuovi le rotte vuote
-    final_routes = [r for r in routes if r]
-
-    # Se il numero di rotte è maggiore di n_trk, CWS fallisce e restituisce None
-    # ma in un HGA lo accettiamo come soluzione costosa ma valida.
-    
-    return final_routes
-
-def crea_popolazione_ibrida(demands, n_trk, capacity, size, split_ratio=0.5):
-    """
-    Crea la popolazione ibrida: 50% euristica CWS, 50% random.
-    """
-    pop = []
-    cws_size = int(size * split_ratio)
-    
-    # Dati globali per le euristiche (devono essere disponibili)
-    global MATRICE_DISTANZE, DEPOT 
-
-    # --- 1. Generazione CWS (Euristica) ---
-    print(f"Generazione di {cws_size} individui CWS...")
-    
-    # L'euristica CWS genera una singola soluzione di base di alta qualità.
-    # Per ottenere *cws_size* soluzioni, possiamo applicare una leggera mutazione
-    # alla soluzione di base o generare la soluzione base e N-1 mutazioni.
-    
-    base_cws_solution = clarke_wright_savings(demands, capacity, MATRICE_DISTANZE, n_trk, DEPOT)
-    if base_cws_solution:
-        pop.append(base_cws_solution)
-        # Genera le restanti (cws_size - 1) con mutazione leggera sulla base CWS
-        for _ in range(cws_size - 1):
-             # Usa l'operatore di mutazione con una probabilità bassa (es. 0.3)
-             mutated_cws = mutate(base_cws_solution, demands, capacity, prob_mutation=0.3)
-             # Nota: l'operatore mutate DEVE preservare la feasibility
-             pop.append(mutated_cws)
-    else:
-        # Se CWS fallisce, genera random (caso estremo)
-        cws_size = 0
-    
-    # --- 2. Generazione Random ---
-    random_size = size - len(pop)
-    print(f"Generazione di {random_size} individui Random...")
-    
-    while len(pop) < size:
-        ind = crea_individuo_random(demands, n_trk, capacity)
-        if ind is not None:
-            pop.append(ind)
-            
-    print(f"Popolazione ibrida creata: {len(pop)} individui ({len(pop) - random_size} CWS, {random_size} Random).")
-    return pop
-
-if __name__ == '__main__':
-    # Configurazione
-    POP_SIZE = 100
-    MAX_FE = 350000
-    NUM_RUNS = 5
-
-    # Seleziona istanza
-    file_to_run = r"test\Set_A\A-n45-k7.vrp"
-    # Funzione di utilità per lanciare una singola run con plot a 35k
-    def run_hga_single_with_plot_35k(file_path, pop_size=100, max_fe=350000, fe_plot_target=35000):
-        global FE_COUNT, MATRICE_DISTANZE, DEMANDS, CAPACITY, DEPOT
+def HGA(file_path, pop_size, max_fe=350000, fe_plot_target=35000):
+        global FE_COUNT, MATRICE_DISTANZE, DEMANDS, CAPACITY, DEPOT, BEST_VALUE
         FE_COUNT = 0
 
         # 1) Caricamento dati
-        coords, demands, capacity, depot, n_trk = load_file(file_path)
+        coords, demands, capacity, depot, n_trk, BEST_VALUE = load_file(file_path)
         if coords is None:
             return None, None, None
 
@@ -715,7 +715,7 @@ if __name__ == '__main__':
         DEPOT = depot
 
         # 2) Popolazione iniziale
-        popolazione = crea_popolazione_random(demands, n_trk, capacity, pop_size)
+        #popolazione = crea_popolazione_random(demands, n_trk, capacity, pop_size)
         popolazione = crea_popolazione_ibrida(demands,n_trk,capacity,pop_size,0.5)
         if not popolazione:
             print("Errore: Impossibile creare popolazione iniziale valida.")
@@ -746,10 +746,12 @@ if __name__ == '__main__':
                 best_overall_fitness = current_min_fit
                 best_fe_found = FE_COUNT
 
-            # Selezione elitista (due migliori)
+            # Selezione elitista (estraggo 2 dai k migliori )
             sorted_indices = sorted(range(len(fitness_pop)), key=lambda i: fitness_pop[i])
+            k = 10
+            i, j = random.sample(range(k + 1), 2)
             genitore1 = popolazione[sorted_indices[0]]
-            genitore2 = popolazione[sorted_indices[1]]
+            genitore2 = popolazione[sorted_indices[j]]
 
             # Crossover
             child = crossover_route_based(genitore1, genitore2, CAPACITY, DEMANDS)
@@ -759,7 +761,7 @@ if __name__ == '__main__':
 
             # Local Search
             child = local_search_solution(child, DEMANDS, CAPACITY, MATRICE_DISTANZE, DEPOT)
-
+            child = repair_capacity(child,demands,capacity,MATRICE_DISTANZE)
             # Valutazione figlio
             child_fitness = fitness(child, MATRICE_DISTANZE, DEPOT)
 
@@ -777,39 +779,61 @@ if __name__ == '__main__':
 
             # Plot a soglia FE (una sola volta)
             if (not plotted_35k) and (FE_COUNT >= fe_plot_target):
-                assert_soluzione_valida(best_sol, n_nodes=len(coords), depot=DEPOT)
-                plot_solution(coords, best_sol, demands=DEMANDS, capacity=CAPACITY,depot=DEPOT, matrice_distanze=MATRICE_DISTANZE,title=f"Migliore a {fe_plot_target} FE (fit={fitness(best_sol, MATRICE_DISTANZE, DEPOT, check_fe=False):.1f})")
+                assert_soluzione_valida(best_sol,demands, capacity, n_nodes=len(coords), depot=DEPOT)
                 plotted_35k = True
 
             # Stampa di avanzamento
-            if FE_COUNT % (pop_size * 50) < pop_size:
-                print(f"FE: {FE_COUNT}/{max_fe} | Best Fitness: {best_overall_fitness:.2f}")
+            #if FE_COUNT % (pop_size * 200) < pop_size:
+            #    print(f"FE: {FE_COUNT}/{max_fe} | Best Fitness: {best_overall_fitness:.2f}")
 
         print(f"--- Run Terminata a {FE_COUNT} FE. Miglior Fitness Trovato: {best_overall_fitness:.2f} ---")
         return best_overall_fitness, best_fe_found, convergence_history
 
-    # Esecuzione multi-run con raccolta risultati
-    all_runs_best_fitness = []
-    all_runs_convergence = []
 
-    print(f"Esecuzione {NUM_RUNS} run per l'istanza: {file_to_run}")
-    for r in range(1, NUM_RUNS + 1):
-        print(f"\n***** INIZIO RUN {r}/{NUM_RUNS} *****")
-        best_fit, fe_found, history = run_hga_single_with_plot_35k(file_to_run, POP_SIZE, MAX_FE, fe_plot_target=35000)
-        if best_fit is not None:
-            all_runs_best_fitness.append(best_fit)
-            all_runs_convergence.append(history)
-            print(f"RISULTATO RUN {r}: {best_fit:.2f} (Trovato a FE: {fe_found})")
-        else:
-            print(f"Run {r} fallita.")
 
-    if all_runs_best_fitness:
-        results = np.array(all_runs_best_fitness)
-        print("\n=============================================")
-        print("     RISULTATI AGGREGATI PER LA RELAZIONE")
-        print("=============================================")
-        print(f"Best: {np.min(results):.2f}")
-        print(f"Mean: {np.mean(results):.2f}")
-        print(f"Standard Deviation: {np.std(results):.2f}")
-        print(f"Worst: {np.max(results):.2f}")
-        print("=============================================")
+if __name__ == '__main__':
+    instances = [
+        r"test\Set_A\A-n45-k7.vrp",
+        r"test\Set_A\A-n80-k10.vrp",
+        r"test\Set_B\B-n56-k7.vrp",
+        r"test\Set_B\B-n78-k10.vrp",
+        r"test\Set_P\P-n20-k2.vrp",
+        r"test\Set_P\P-n101-k4.vrp",
+    ]
+
+
+    for i in range(len(instances)):
+        POP_SIZE = 100
+        MAX_FE = 350000
+        NUM_RUNS = 5
+
+        file_to_run = instances[i]
+
+        # Esecuzione multi-run con raccolta risultati
+        all_runs_best_fitness = []
+        all_runs_convergence = []
+
+        print(f"Esecuzione {NUM_RUNS} run per l'istanza: {file_to_run}")
+        for r in range(1, NUM_RUNS + 1):
+            print(f"\n***** INIZIO RUN {r}/{NUM_RUNS} *****")
+            best_fit, fe_found, history = HGA(file_to_run, POP_SIZE, MAX_FE, fe_plot_target=35000)
+            if best_fit is not None:
+                all_runs_best_fitness.append(best_fit)
+                all_runs_convergence.append(history)
+                print(f"RISULTATO RUN {r}: {best_fit:.2f} (Trovato a FE: {fe_found})")
+            else:
+                print(f"Run {r} fallita.")
+
+        if all_runs_best_fitness:
+            results = np.array(all_runs_best_fitness)
+            print("\n=============================================")
+            print("     RISULTATI AGGREGATI PER LA RELAZIONE")
+            print("=============================================")
+            #print(np.min(results),BEST_VALUE, BEST_VALUE)
+            print(f"Best: {np.min(results):.2f} ")
+            if BEST_VALUE != 0: print(f"Differenza dal valore ottimo : {(np.min(results)-BEST_VALUE) * 100 / BEST_VALUE:.2f}")
+            print(f"Mean: {np.mean(results):.2f}")
+            print(f"Standard Deviation: {np.std(results):.2f}")
+            print(f"Worst: {np.max(results):.2f}  ")
+            print("=============================================")
+            plt.show()

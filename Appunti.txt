@@ -171,8 +171,75 @@ COSA HO FATTO
 A-80-10
 crossover mutation local(2-opt)   2146.6
 
+45________
+Best: 1153.04 / 0.61409477164766
+Mean: 1167.45
+Standard Deviation: 13.81
+Worst: 1190.99
 
-Best: 731.80
-Mean: 754.99
-Standard Deviation: 14.46
-Worst: 771.11
+Best: 1162.03 / 1.3990997929070434
+Mean: 1174.11
+Standard Deviation: 7.35
+Worst: 1182.72
+
+80_____________
+Best: 1821.48 / 3.258286104812772
+Mean: 1824.85
+Standard Deviation: 3.15
+Worst: 1828.49
+
+Best: 1846.96 / 4.70299707196251
+Mean: 1881.41
+Standard Deviation: 20.47
+Worst: 1901.86
+
+56__________
+
+
+Best: 720.45 / 1.902577259558822
+Mean: 720.97
+Standard Deviation: 0.65
+Worst: 721.97
+
+Best: 719.54 / 1.773876387153852
+Mean: 776.68
+Standard Deviation: 55.89
+Worst: 852.45
+
+
+78___________
+
+Best: 1255.32 / -0.8433856275383074
+Mean: 1256.84
+Standard Deviation: 1.39
+Worst: 1259.44
+
+Best: 1287.35 / 1.6864113576135398
+Mean: 1314.39
+Standard Deviation: 16.95
+Worst: 1335.69
+
+20__________
+Best: 220.04 / 0.018088654839594008
+Mean: 221.48
+Standard Deviation: 2.21
+Worst: 225.74
+
+Best: 220.04 / 0.018088654839581088
+Mean: 222.47
+Standard Deviation: 2.66
+Worst: 227.67
+
+
+101_________
+
+
+Best: 724.58 / 6.399702881777467
+Mean: 731.97
+Standard Deviation: 6.67
+Worst: 741.29
+
+Best: 769.41 / 12.982215843956851
+Mean: 781.19
+Standard Deviation: 9.34
+Worst: 797.28x  
