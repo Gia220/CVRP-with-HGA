@@ -8,11 +8,14 @@ import copy
 import time
 from typing import List
 
+
+
 FE_COUNT = 0
 MATRICE_DISTANZE = None
 DEMANDS = None
 CAPACITY = None
 DEPOT = 0
+GREEN = "\033[32m"; RED = "\033[31m"; YELLOW = "\033[33m"; BOLD = "\033[1m"; RESET = "\033[0m"              #COLORI
 
 def load_file(file_path):
     """Carica l'istanza CVRP dal file .vrp."""
@@ -23,9 +26,11 @@ def load_file(file_path):
         return None, None, None, None, None
         
     coords = instance['node_coord']
+    
     demands = instance['demand']
     capacity = instance['capacity']
     depot = instance['depot']
+
     
     # Estrazione del numero minimo di veicoli (Min no of trucks) dal commento se disponibile
     n_trk = 1
@@ -39,39 +44,32 @@ def load_file(file_path):
         if not m_trk:
             m_trk = re.search(r'No of trucks:\s*(\d+)', instance['comment'])
 
-        m_best = re.search(r'Best value:\s*(\d+)', instance['comment'])
-        m_opt  = re.search(r'Optimal value:\s*(\d+)', instance['comment'])
-        
         n_trk = int(m_trk.group(1)) if m_trk else 1
-        if m_best:
-            best_value = 0
-        if m_opt:
-            opt_value = int(m_opt.group(1))
-        if best_value is None:
-            best_value = opt_value
 
     # Conversione in tipi Python standard per coerenza
     coords = [tuple(map(float, c)) for c in coords.tolist()] if hasattr(coords, 'tolist') else coords
     demands = [int(d) for d in demands.tolist()] if hasattr(demands, 'tolist') else demands
+
     capacity = int(capacity) if hasattr(capacity, 'item') else capacity
-    
+
     if isinstance(depot, (list, np.ndarray)):
         depot = int(depot[0])
     else:
         depot = int(depot)
 
-    return coords, demands, capacity, depot, n_trk, best_value
+    return coords, demands, capacity, depot, n_trk
 
 def calcola_matrice_distanze(coords):
-    """Restituisce la matrice delle distanze euclidee tra tutti i punti."""
     n = len(coords)
-    matrice = [[0.0 for _ in range(n)] for _ in range(n)]
+    M = [[0]*n for _ in range(n)]
     for i in range(n):
+        xi, yi = coords[i]
         for j in range(n):
-            xi, yi = coords[i]
             xj, yj = coords[j]
-            matrice[i][j] = math.hypot(xi - xj, yi - yj)
-    return matrice
+            dij = math.hypot(xi - xj, yi - yj)
+            M[i][j] = int(dij + 0.5)  # EUC_2D arrotondata
+    return M
+
 
 def fitness(rotte, matrice_distanze, depot=0, check_fe=True):
     """Calcola la lunghezza totale del percorso, con opzione per non contare FE."""
@@ -83,7 +81,8 @@ def fitness(rotte, matrice_distanze, depot=0, check_fe=True):
     totale = 0.0
     for rotta in rotte:
         if not rotta: continue
-        percorso = [depot] + rotta + [depot]
+        percorso = [0] + rotta + [0]
+        #print("CCCCCCCCCCCCCCCCCC",[0] + rotta + [0],depot)
         for i in range(len(percorso) - 1):
             totale += matrice_distanze[percorso[i]][percorso[i+1]]
     return totale
@@ -246,7 +245,7 @@ def crea_popolazione_ibrida(demands, n_trk, capacity, size, split_ratio=0.5):
     global MATRICE_DISTANZE, DEPOT 
 
     # --- 1. Generazione CWS (Euristica) ---
-    print(f"Generazione di {cws_size} individui CWS...")
+    #print(f"Generazione di {cws_size} individui CWS...")
     
     # L'euristica CWS genera una singola soluzione di base di alta qualità.
     # Per ottenere *cws_size* soluzioni, possiamo applicare una leggera mutazione
@@ -258,7 +257,7 @@ def crea_popolazione_ibrida(demands, n_trk, capacity, size, split_ratio=0.5):
         base_cws_solution = repair_capacity(base_cws_solution, demands, capacity,MATRICE_DISTANZE,)               #riparo la capacità
         pop.append(base_cws_solution)
         for _ in range(cws_size - 1):
-            mutated_cws = mutate(base_cws_solution, demands, capacity, prob_mutation=0.3)
+            mutated_cws = mutate(base_cws_solution, demands, capacity, prob_mutation=0.2)
             mutated_cws = repair_capacity(mutated_cws, demands, capacity,MATRICE_DISTANZE)
             pop.append(mutated_cws)
     else:
@@ -267,7 +266,7 @@ def crea_popolazione_ibrida(demands, n_trk, capacity, size, split_ratio=0.5):
     
     # --- 2. Generazione Random ---
     random_size = size - len(pop)
-    print(f"Generazione di {random_size} individui Random...")
+    #print(f"Generazione di {random_size} individui Random...")
     
     while len(pop) < size:
         ind = crea_individuo_random(demands, n_trk, capacity)
@@ -701,11 +700,11 @@ def assert_soluzione_valida(solution, demands, capacity, n_nodes, depot=0):
     assert all(sum(demands[c] for c in r) <= capacity for r in solution), "Capacità violata"
 
 def HGA(file_path, pop_size, max_fe=350000, fe_plot_target=35000):
-        global FE_COUNT, MATRICE_DISTANZE, DEMANDS, CAPACITY, DEPOT, BEST_VALUE
+        global FE_COUNT, MATRICE_DISTANZE, DEMANDS, CAPACITY, DEPOT
         FE_COUNT = 0
 
         # 1) Caricamento dati
-        coords, demands, capacity, depot, n_trk, BEST_VALUE = load_file(file_path)
+        coords, demands, capacity, depot, n_trk = load_file(file_path)
         if coords is None:
             return None, None, None
 
@@ -727,7 +726,6 @@ def HGA(file_path, pop_size, max_fe=350000, fe_plot_target=35000):
         # Best tracking
         best_overall_fitness = min(fitness_pop)
         best_fe_found = FE_COUNT
-        convergence_history = []
 
         # Best corrente per plotting
         best_idx = int(np.argmin(fitness_pop))
@@ -740,7 +738,6 @@ def HGA(file_path, pop_size, max_fe=350000, fe_plot_target=35000):
         while FE_COUNT < max_fe:
             # Log convergenza
             current_min_fit = min(fitness_pop)
-            convergence_history.append((FE_COUNT, current_min_fit))
 
             if current_min_fit < best_overall_fitness:
                 best_overall_fitness = current_min_fit
@@ -750,7 +747,7 @@ def HGA(file_path, pop_size, max_fe=350000, fe_plot_target=35000):
             sorted_indices = sorted(range(len(fitness_pop)), key=lambda i: fitness_pop[i])
             k = 10
             i, j = random.sample(range(k + 1), 2)
-            genitore1 = popolazione[sorted_indices[0]]
+            genitore1 = popolazione[sorted_indices[i]]
             genitore2 = popolazione[sorted_indices[j]]
 
             # Crossover
@@ -787,8 +784,86 @@ def HGA(file_path, pop_size, max_fe=350000, fe_plot_target=35000):
             #    print(f"FE: {FE_COUNT}/{max_fe} | Best Fitness: {best_overall_fitness:.2f}")
 
         print(f"--- Run Terminata a {FE_COUNT} FE. Miglior Fitness Trovato: {best_overall_fitness:.2f} ---")
-        return best_overall_fitness, best_fe_found, convergence_history
+        return best_overall_fitness, best_fe_found, best_sol, coords
 
+def format_satisfiability(solution, demands, capacity, n_nodes, depot=0, name=""):
+    ok = True
+    issues = []
+
+    expected = set(range(n_nodes)) - {depot}
+    seen = [c for r in solution for c in r]
+    if depot in seen:
+        ok = False
+        issues.append("Il deposito compare dentro le rotte.")
+    if not all(1 <= c < n_nodes for c in seen):
+        ok = False
+        issues.append("Trovati indici cliente fuori range.")
+    if len(seen) != len(set(seen)):
+        ok = False
+        dup = [c for c in set(seen) if seen.count(c) > 1]
+        issues.append(f"Clienti duplicati: {sorted(dup)}.")
+    missing = expected - set(seen)
+    extra = set(seen) - expected
+    if missing:
+        ok = False
+        issues.append(f"Clienti mancanti: {sorted(missing)}.")
+    if extra:
+        ok = False
+        issues.append(f"Clienti extra/sconosciuti: {sorted(extra)}.")
+
+    cap_viol = []
+    for idx, r in enumerate(solution):
+        load = sum(demands[c] for c in r)
+        if load > capacity:
+            ok = False
+            cap_viol.append(f"rotta {idx}: load={load} > Q={capacity}")
+
+    if ok:
+        return f"{GREEN} Feasure: OK {RESET} — tutti i clienti serviti una volta e capacità rispettata su {len(solution)} rotte.\n"
+    else:
+        details = "".join(f"  - {m}\n" for m in issues)
+        if cap_viol:
+            details += "  - Capacità violata in: " + ", ".join(cap_viol) + "\n"
+        return f"{RED} Feasure: FAIL {RESET}\n{details}"
+
+def plot_solution(solution, coords, depot_idx, title="Soluzione VRP"):
+    
+
+    plt.figure(figsize=(12, 8))
+    ax = plt.gca()
+
+    # Disegna i nodi dei clienti
+    client_coords_x = [coords[i][0] for i in range(len(coords)) if i != depot_idx]
+    client_coords_y = [coords[i][1] for i in range(len(coords)) if i != depot_idx]
+    ax.scatter(client_coords_x, client_coords_y, c='blue', label='Clienti')
+
+    # Disegna il deposito
+    ax.scatter(coords[depot_idx][0], coords[depot_idx][1], c='red', s=150, marker='s', label='Deposito')
+
+    # Assegna un colore a ogni rotta e la disegna
+    colors = plt.cm.get_cmap('gist_rainbow', len(solution))
+    for i, route in enumerate(solution):
+        if not route: continue
+        
+        # Costruisci il percorso completo (deposito -> clienti -> deposito)
+        full_route = [depot_idx] + route + [depot_idx]
+        route_coords_x = [coords[node][0] for node in full_route]
+        route_coords_y = [coords[node][1] for node in full_route]
+        
+        # Disegna le linee del percorso
+        ax.plot(route_coords_x, route_coords_y, color=colors(i), marker='o', linestyle='-', label=f'Veicolo {i+1}')
+
+    # Aggiungi etichette numeriche ai nodi
+    for i, (x, y) in enumerate(coords):
+        ax.text(x, y + 0.5, str(i), fontsize=9, ha='center')
+
+    plt.title(title)
+    plt.xlabel("Coordinata X")
+    plt.ylabel("Coordinata Y")
+    plt.legend()
+    plt.grid(True)
+    
+   
 
 
 if __name__ == '__main__':
@@ -801,6 +876,15 @@ if __name__ == '__main__':
         r"test\Set_P\P-n101-k4.vrp",
     ]
 
+    opt_value = [1146,1763,707,1221,216,681]
+
+
+    
+    all_runs_best_fitness_for_file = []
+    best_value_for_file = []
+    best_sol_for_file = []
+    feasure_for_file = []
+    all_coords_file = []
 
     for i in range(len(instances)):
         POP_SIZE = 100
@@ -813,27 +897,91 @@ if __name__ == '__main__':
         all_runs_best_fitness = []
         all_runs_convergence = []
 
+        overall_best_fitness_for_instance = float('inf')
+        overall_best_solution_for_instance = None
+
         print(f"Esecuzione {NUM_RUNS} run per l'istanza: {file_to_run}")
         for r in range(1, NUM_RUNS + 1):
             print(f"\n***** INIZIO RUN {r}/{NUM_RUNS} *****")
-            best_fit, fe_found, history = HGA(file_to_run, POP_SIZE, MAX_FE, fe_plot_target=35000)
+            best_fit, fe_found, best_sol_run, coords = HGA(file_to_run, POP_SIZE, MAX_FE, fe_plot_target=35000)
+            best_sol_for_file.append(best_sol_run)
             if best_fit is not None:
                 all_runs_best_fitness.append(best_fit)
-                all_runs_convergence.append(history)
+                if best_fit < overall_best_fitness_for_instance:
+                    overall_best_fitness_for_instance = best_fit
+                    overall_best_solution_for_instance = best_sol_run
                 print(f"RISULTATO RUN {r}: {best_fit:.2f} (Trovato a FE: {fe_found})")
             else:
                 print(f"Run {r} fallita.")
+        all_runs_best_fitness_for_file.append(all_runs_best_fitness)
+        all_coords_file.append(coords)
+        #print(all_runs_best_fitness_for_file)
+        if all_runs_best_fitness:
+            results = np.array(all_runs_best_fitness)
+            print("\n=============================================")
+            print("     RISULTATI file ",i)
+            print("=============================================")
+            #print(np.min(results),BEST_VALUE, BEST_VALUE)
+            print(f"Best: {np.min(results):.2f}")
+            print(f"Differenza dal valore ottimo : {(np.min(results)-opt_value[i]) * 100 / opt_value[i]:.2f}%")
+
+
+            print(f"Mean: {np.mean(results):.2f}")
+            print(f"Standard Deviation: {np.std(results):.2f}")
+            print(f"Worst: {np.max(results):.2f}  ")
+            feasure_for_file.append(format_satisfiability(best_sol_run,DEMANDS,CAPACITY, len(DEMANDS)))
+            print("=============================================")
+            
+            if overall_best_solution_for_instance:
+                titolo_plot = f"Miglior Soluzione per {file_to_run.split('/')[-1]} | Costo: {np.min(results):.2f}"
+                plot_solution(overall_best_solution_for_instance, coords, DEPOT, title=titolo_plot)
+
+
+
+
+        if overall_best_solution_for_instance:
+            feasure_for_file.append(
+                format_satisfiability(
+                    overall_best_solution_for_instance, 
+                    DEMANDS, 
+                    CAPACITY, 
+                    len(DEMANDS)
+                )
+            )
+        else:
+            feasure_for_file.append("Nessuna soluzione valida trovata.")
+
+    print("\n\n=============================================")
+    print("     RISULTATI FINALI ")
+    print("=============================================")
+    
+    for  i in range(len(all_runs_best_fitness_for_file)):
+
+        all_runs_best_fitness = all_runs_best_fitness_for_file[i]
+        best_sol = best_sol_for_file[i]
+        feasure = feasure_for_file[i]
+        coords = all_coords_file
 
         if all_runs_best_fitness:
             results = np.array(all_runs_best_fitness)
             print("\n=============================================")
-            print("     RISULTATI AGGREGATI PER LA RELAZIONE")
+            print("     RISULTATI file ",i)
             print("=============================================")
-            #print(np.min(results),BEST_VALUE, BEST_VALUE)
-            print(f"Best: {np.min(results):.2f} ")
-            if BEST_VALUE != 0: print(f"Differenza dal valore ottimo : {(np.min(results)-BEST_VALUE) * 100 / BEST_VALUE:.2f}")
+            print(f"Best: {np.min(results):.2f}/{opt_value[i]}")
+            print(f"Differenza dal valore ottimo : {(np.min(results)-opt_value[i]) * 100 / opt_value[i]:.2f}%")
+
             print(f"Mean: {np.mean(results):.2f}")
             print(f"Standard Deviation: {np.std(results):.2f}")
             print(f"Worst: {np.max(results):.2f}  ")
+            print(feasure)
+            
             print("=============================================")
-            plt.show()
+
+
+
+    for  i in range(len(all_runs_best_fitness_for_file)):
+        all_runs_best_fitness = all_runs_best_fitness_for_file[i]
+
+        results = np.array(all_runs_best_fitness)
+        print(f"Differenza dal valore ottimo : {(np.min(results)-opt_value[i]) * 100 / opt_value[i]:.2f}%")
+    #plt.show() 
