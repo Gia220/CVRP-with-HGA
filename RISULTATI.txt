@@ -678,3 +678,100 @@ Differenza dal valore ottimo : 0.99%
 Differenza dal valore ottimo : 2.62%
 Differenza dal valore ottimo : 1.39%
 Differenza dal valore ottimo : 7.64%
+
+Differenza dal valore ottimo : 0.61%
+Differenza dal valore ottimo : 4.31%
+Differenza dal valore ottimo : 0.99%
+Differenza dal valore ottimo : 3.93%
+Differenza dal valore ottimo : 0.46%
+Differenza dal valore ottimo : 10.57%
+
+
+
+______________________________
+=============================================
+     RISULTATI FINALI
+=============================================
+
+=============================================
+     RISULTATI file  0
+=============================================
+Best: 1156.00/1146
+Differenza dal valore ottimo : 0.87%
+Mean: 1168.00
+Standard Deviation: 10.70
+Worst: 1185.00
+FE mean:[285385, 311015, 271087, 225038, 138113, 21692, 46915, 48763, 266131, 246600, 321771, 206034, 89033, 109988, 333695, 11723, 23699, 155606, 86878, 266455, 84880, 214350, 4133, 11024, 28992, 307084, 220464, 146173, 156760, 273739] 163774.0
+ Feasure: OK  — tutti i clienti serviti una volta e capacità rispettata su 7 rotte.
+
+=============================================
+
+=============================================
+     RISULTATI file  1
+=============================================
+Best: 1815.00/1763
+Differenza dal valore ottimo : 2.95%
+Mean: 1844.40
+Standard Deviation: 15.74
+Worst: 1859.00
+FE mean:[285385, 311015, 271087, 225038, 138113, 21692, 46915, 48763, 266131, 246600, 321771, 206034, 89033, 109988, 333695, 11723, 23699, 155606, 86878, 266455, 84880, 214350, 4133, 11024, 28992, 307084, 220464, 146173, 156760, 273739] 163774.0
+ Feasure: OK  — tutti i clienti serviti una volta e capacità rispettata su 7 rotte.
+
+=============================================
+
+=============================================
+     RISULTATI file  2
+=============================================
+Best: 714.00/707
+Differenza dal valore ottimo : 0.99%
+Mean: 715.80
+Standard Deviation: 1.83
+Worst: 719.00
+FE mean:[285385, 311015, 271087, 225038, 138113, 21692, 46915, 48763, 266131, 246600, 321771, 206034, 89033, 109988, 333695, 11723, 23699, 155606, 86878, 266455, 84880, 214350, 4133, 11024, 28992, 307084, 220464, 146173, 156760, 273739] 163774.0
+ Feasure: OK  — tutti i clienti serviti una volta e capacità rispettata su 10 rotte.
+
+=============================================
+
+=============================================
+     RISULTATI file  3
+=============================================
+Best: 1253.00/1221
+Differenza dal valore ottimo : 2.62%
+Mean: 1255.00
+Standard Deviation: 2.10
+Worst: 1259.00
+FE mean:[285385, 311015, 271087, 225038, 138113, 21692, 46915, 48763, 266131, 246600, 321771, 206034, 89033, 109988, 333695, 11723, 23699, 155606, 86878, 266455, 84880, 214350, 4133, 11024, 28992, 307084, 220464, 146173, 156760, 273739] 163774.0
+ Feasure: OK  — tutti i clienti serviti una volta e capacità rispettata su 10 rotte.
+
+=============================================
+
+=============================================
+     RISULTATI file  4
+=============================================
+Best: 217.00/216
+Differenza dal valore ottimo : 0.46%
+Mean: 218.60
+Standard Deviation: 0.80
+Worst: 219.00
+FE mean:[285385, 311015, 271087, 225038, 138113, 21692, 46915, 48763, 266131, 246600, 321771, 206034, 89033, 109988, 333695, 11723, 23699, 155606, 86878, 266455, 84880, 214350, 4133, 11024, 28992, 307084, 220464, 146173, 156760, 273739] 163774.0
+ Feasure: OK  — tutti i clienti serviti una volta e capacità rispettata su 7 rotte.
+
+=============================================
+
+=============================================
+     RISULTATI file  5
+=============================================
+Best: 724.00/681
+Differenza dal valore ottimo : 6.31%
+Mean: 730.60
+Standard Deviation: 4.59
+Worst: 737.00
+FE mean:[285385, 311015, 271087, 225038, 138113, 21692, 46915, 48763, 266131, 246600, 321771, 206034, 89033, 109988, 333695, 11723, 23699, 155606, 86878, 266455, 84880, 214350, 4133, 11024, 28992, 307084, 220464, 146173, 156760, 273739] 163774.0
+ Feasure: OK  — tutti i clienti serviti una volta e capacità rispettata su 7 rotte.
+
+=============================================
+Differenza dal valore ottimo : 0.87%
+Differenza dal valore ottimo : 2.95%
+Differenza dal valore ottimo : 0.99%
+Differenza dal valore ottimo : 2.62%
+Differenza dal valore ottimo : 0.46%
